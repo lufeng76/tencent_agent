@@ -55,6 +55,10 @@ export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
         signal: controller.signal,
       })
 
+      if (!resp.ok) {
+        throw new Error(`Server error: ${resp.status}`)
+      }
+
       const reader = resp.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''

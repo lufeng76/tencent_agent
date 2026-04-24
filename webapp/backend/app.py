@@ -1,4 +1,5 @@
 import os
+import re
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
@@ -8,6 +9,14 @@ from pydantic import BaseModel
 from webapp.backend import ca_client
 
 app = FastAPI(title="DL2 CA Chat")
+
+_CONV_ID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+
+
+def _validate_conv_id(conv_id: str) -> str:
+    if not _CONV_ID_RE.match(conv_id):
+        raise HTTPException(status_code=400, detail="Invalid conversation ID")
+    return conv_id
 
 
 class RenameRequest(BaseModel):
@@ -41,11 +50,13 @@ def create_conversation():
 
 @app.patch("/api/conversations/{conv_id}")
 def rename_conversation(conv_id: str, body: RenameRequest):
+    _validate_conv_id(conv_id)
     return ca_client.rename_conversation(conv_id, body.title)
 
 
 @app.get("/api/conversations/{conv_id}/messages")
 def get_messages(conv_id: str):
+    _validate_conv_id(conv_id)
     try:
         return ca_client.list_messages(conv_id)
     except Exception as e:
@@ -54,6 +65,7 @@ def get_messages(conv_id: str):
 
 @app.post("/api/conversations/{conv_id}/chat")
 def chat(conv_id: str, body: ChatRequest):
+    _validate_conv_id(conv_id)
     return StreamingResponse(
         ca_client.chat_stream(conv_id, body.message),
         media_type="text/event-stream",
