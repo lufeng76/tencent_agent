@@ -1,0 +1,11 @@
+userId,platform,productId,createdAt,conversionDate,purchaseDate,expirationDate,entitlementId
+user_001,PS5,prod_dl2_standard,2024-11-19 08:00:00,,2024-11-19 17:04:00,2025-11-19 00:00:00,ent_user_001
+user_002,PS5,prod_dl2_standard,2024-11-20 08:00:00,,2024-11-20 14:42:00,2025-11-20 00:00:00,ent_user_002
+user_003,PS5,prod_dl2_standard,2024-11-25 08:00:00,,2024-11-25 14:00:00,2025-11-25 00:00:00,ent_user_003
+user_004,PS5,prod_dl2_standard,2024-12-01 08:00:00,,2024-12-01 20:06:00,2025-12-01 00:00:00,ent_user_004
+user_005,PS5,prod_dl2_standard,2024-12-10 08:00:00,,2024-12-10 17:07:00,2025-12-10 00:00:00,ent_user_005
+user_006,PS5,prod_dl2_standard,2024-11-19 08:00:00,,2024-11-19 08:38:00,2025-11-19 00:00:00,ent_user_006
+user_007,PS5,prod_dl2_standard,2024-11-20 08:00:00,,2024-11-20 08:19:00,2025-11-20 00:00:00,ent_user_007
+user_008,PS5,prod_dl2_standard,2024-11-22 08:00:00,,2024-11-22 16:33:00,2025-11-22 00:00:00,ent_user_008
+user_009,PS5,prod_dl2_standard,2024-11-25 08:00:00,,2024-11-25 14:25:00,2025-11-25 00:00:00,ent_user_009
+user_010,PS5,prod_dl2_standard,2024-11-30 08:00:00,,2024-11-30 19:46:00,2025-11-30 00:00:00,ent_user_010
