@@ -1,0 +1,276 @@
+import json
+import os
+
+from google.cloud import geminidataanalytics
+from google.cloud import bigquery
+
+PROJECT = "lufeng-demo"
+LOCATION = "global"
+AGENT_ID = "agent_24cb3d6b-4eab-4b1c-9895-1a0b8fb9cd30"
+AGENT_RESOURCE = f"projects/{PROJECT}/locations/{LOCATION}/dataAgents/{AGENT_ID}"
+PARENT = f"projects/{PROJECT}/locations/{LOCATION}"
+
+META_FILE = os.path.join(os.path.dirname(__file__), "conversations_meta.json")
+
+_chat_client = None
+_agent_client = None
+_bq_client = None
+_schema_cache = None
+
+
+def get_chat_client():
+    global _chat_client
+    if _chat_client is None:
+        _chat_client = geminidataanalytics.DataChatServiceClient()
+    return _chat_client
+
+
+def get_agent_client():
+    global _agent_client
+    if _agent_client is None:
+        _agent_client = geminidataanalytics.DataAgentServiceClient()
+    return _agent_client
+
+
+def get_bq_client():
+    global _bq_client
+    if _bq_client is None:
+        _bq_client = bigquery.Client(project=PROJECT)
+    return _bq_client
+
+
+def _load_meta():
+    if os.path.exists(META_FILE):
+        with open(META_FILE) as f:
+            return json.load(f)
+    return {}
+
+
+def _save_meta(meta):
+    with open(META_FILE, "w") as f:
+        json.dump(meta, f, indent=2)
+
+
+def create_conversation():
+    client = get_chat_client()
+    conversation = geminidataanalytics.Conversation()
+    conversation.agents = [AGENT_RESOURCE]
+    request = geminidataanalytics.CreateConversationRequest(
+        parent=PARENT,
+        conversation=conversation,
+    )
+    resp = client.create_conversation(request=request)
+    conv_id = resp.name.split("/")[-1]
+    return {
+        "id": conv_id,
+        "name": resp.name,
+        "title": "New Chat",
+        "create_time": resp.create_time.isoformat() if resp.create_time else None,
+        "last_used_time": resp.last_used_time.isoformat() if resp.last_used_time else None,
+    }
+
+
+def list_conversations(page_size=10):
+    client = get_chat_client()
+    request = geminidataanalytics.ListConversationsRequest(
+        parent=PARENT,
+        page_size=page_size,
+    )
+    meta = _load_meta()
+    results = []
+    for conv in client.list_conversations(request=request):
+        conv_id = conv.name.split("/")[-1]
+        title = meta.get(conv_id, {}).get("title", "New Chat")
+        results.append({
+            "id": conv_id,
+            "name": conv.name,
+            "title": title,
+            "create_time": conv.create_time.isoformat() if conv.create_time else None,
+            "last_used_time": conv.last_used_time.isoformat() if conv.last_used_time else None,
+        })
+    results.sort(key=lambda c: c["last_used_time"] or c["create_time"] or "", reverse=True)
+    return results[:page_size]
+
+
+def rename_conversation(conv_id, new_title):
+    meta = _load_meta()
+    meta.setdefault(conv_id, {})["title"] = new_title
+    _save_meta(meta)
+    return {"id": conv_id, "title": new_title}
+
+
+def list_messages(conv_id):
+    client = get_chat_client()
+    conv_name = f"{PARENT}/conversations/{conv_id}"
+    request = geminidataanalytics.ListMessagesRequest(parent=conv_name)
+    messages = []
+    for msg in client.list_messages(request=request):
+        entry = {
+            "message_id": msg.message_id,
+            "timestamp": msg.timestamp.isoformat() if msg.timestamp else None,
+        }
+        if msg.user_message and msg.user_message.text:
+            entry["role"] = "user"
+            entry["text"] = msg.user_message.text
+        elif msg.system_message:
+            entry["role"] = "agent"
+            entry["parts"] = _parse_system_message(msg.system_message)
+        messages.append(entry)
+    return messages
+
+
+def _parse_system_message(sm):
+    parts = []
+    if sm.text:
+        text_type = sm.text.text_type
+        if text_type == geminidataanalytics.TextMessage.TextType.THOUGHT:
+            summary = str(sm.text.parts[0]) if len(sm.text.parts) > 0 else ""
+            detail = str(sm.text.parts[1]) if len(sm.text.parts) > 1 else summary
+            parts.append({"type": "thinking", "summary": summary, "detail": detail})
+        elif text_type == geminidataanalytics.TextMessage.TextType.FINAL_RESPONSE:
+            text_content = "\n".join(str(p) for p in sm.text.parts) if sm.text.parts else ""
+            parts.append({"type": "final", "text": text_content})
+    if sm.data:
+        data_part = {}
+        if sm.data.generated_sql:
+            data_part["generated_sql"] = sm.data.generated_sql
+        if sm.data.result and sm.data.result.data:
+            fields = [f.name for f in sm.data.result.schema.fields]
+            rows = []
+            for row in sm.data.result.data:
+                row_dict = {}
+                for field in fields:
+                    val = row.get(field)
+                    row_dict[field] = str(val) if val is not None else None
+                rows.append(row_dict)
+            data_part["result"] = {"fields": fields, "rows": rows}
+        if data_part:
+            parts.append({"type": "data", **data_part})
+    if sm.chart and sm.chart.result and sm.chart.result.vega_config:
+        vega = _convert_proto_value(sm.chart.result.vega_config)
+        parts.append({"type": "chart", "vega_config": vega})
+    return parts
+
+
+def _convert_proto_value(value):
+    from proto.marshal.collections.maps import MapComposite
+    from proto.marshal.collections.repeated import RepeatedComposite
+
+    if isinstance(value, MapComposite):
+        return {k: _convert_proto_value(v) for k, v in value.items()}
+    elif isinstance(value, RepeatedComposite):
+        return [_convert_proto_value(v) for v in value]
+    elif isinstance(value, dict):
+        return {k: _convert_proto_value(v) for k, v in value.items()}
+    elif isinstance(value, list):
+        return [_convert_proto_value(v) for v in value]
+    else:
+        return value
+
+
+def chat_stream(conv_id, message_text):
+    client = get_chat_client()
+
+    message = geminidataanalytics.Message()
+    message.user_message.text = message_text
+
+    conv_ref = geminidataanalytics.ConversationReference()
+    conv_ref.conversation = f"{PARENT}/conversations/{conv_id}"
+    conv_ref.data_agent_context.data_agent = AGENT_RESOURCE
+
+    request = geminidataanalytics.ChatRequest(
+        parent=PARENT,
+        messages=[message],
+        conversation_reference=conv_ref,
+    )
+
+    has_content = False
+    try:
+        stream = client.chat(request=request, timeout=600)
+        for response in stream:
+            sm = response.system_message
+            if not sm:
+                continue
+
+            if sm.text:
+                text_type = sm.text.text_type
+                if text_type == geminidataanalytics.TextMessage.TextType.THOUGHT:
+                    summary = str(sm.text.parts[0]) if len(sm.text.parts) > 0 else ""
+                    detail = str(sm.text.parts[1]) if len(sm.text.parts) > 1 else summary
+                    yield _sse("thinking", {"summary": summary, "detail": detail})
+                elif text_type == geminidataanalytics.TextMessage.TextType.FINAL_RESPONSE:
+                    text = "\n".join(str(p) for p in sm.text.parts) if sm.text.parts else ""
+                    if text.strip():
+                        has_content = True
+                        yield _sse("final", {"text": text})
+
+            if sm.data:
+                data_payload = {}
+                if sm.data.generated_sql:
+                    data_payload["generated_sql"] = sm.data.generated_sql
+                if sm.data.result and sm.data.result.data:
+                    fields = [f.name for f in sm.data.result.schema.fields]
+                    rows = []
+                    for row in sm.data.result.data:
+                        row_dict = {}
+                        for field in fields:
+                            val = row.get(field)
+                            row_dict[field] = str(val) if val is not None else None
+                        rows.append(row_dict)
+                    data_payload["result"] = {"fields": fields, "rows": rows}
+                if data_payload:
+                    has_content = True
+                    yield _sse("data", data_payload)
+
+            if sm.chart and sm.chart.result and sm.chart.result.vega_config:
+                vega = _convert_proto_value(sm.chart.result.vega_config)
+                has_content = True
+                yield _sse("chart", {"vega_config": vega})
+
+    except Exception as e:
+        yield _sse("error", {"message": str(e)})
+
+    if not has_content:
+        yield _sse("error", {"message": "Agent didn't return results. Try asking again."})
+
+    meta = _load_meta()
+    if conv_id not in meta or meta[conv_id].get("title") == "New Chat":
+        title = message_text[:50]
+        meta.setdefault(conv_id, {})["title"] = title
+        _save_meta(meta)
+
+    yield _sse("done", {})
+
+
+def _sse(event_type, data):
+    return f"event: {event_type}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def get_schema():
+    global _schema_cache
+    if _schema_cache is not None:
+        return _schema_cache
+
+    agent_client = get_agent_client()
+    agent = agent_client.get_data_agent(
+        request=geminidataanalytics.GetDataAgentRequest(name=AGENT_RESOURCE)
+    )
+
+    table_refs = agent.data_analytics_agent.published_context.datasource_references.bq.table_references
+    bq = get_bq_client()
+
+    tables = []
+    for ref in table_refs:
+        table_id = f"{ref.project_id}.{ref.dataset_id}.{ref.table_id}"
+        try:
+            table = bq.get_table(table_id)
+            columns = [
+                {"name": field.name, "type": field.field_type}
+                for field in table.schema
+            ]
+            tables.append({"name": ref.table_id, "columns": columns})
+        except Exception:
+            tables.append({"name": ref.table_id, "columns": []})
+
+    _schema_cache = {"tables": tables}
+    return _schema_cache
