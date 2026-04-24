@@ -16,4 +16,5 @@ COPY __init__.py webapp/
 COPY backend/ webapp/backend/
 COPY --from=frontend-build /build/static ./webapp/static/
 ENV PORT=8080
-CMD ["uvicorn", "webapp.backend.app:app", "--host", "0.0.0.0", "--port", "8080"]
+EXPOSE 8080
+CMD ["sh", "-c", "uvicorn webapp.backend.app:app --host 0.0.0.0 --port $PORT"]

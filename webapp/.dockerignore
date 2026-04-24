@@ -1,0 +1,6 @@
+frontend/node_modules/
+static/
+__pycache__/
+*.pyc
+.gitignore
+.superpowers/
