@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react'
 export default function SchemaTree() {
   const [schema, setSchema] = useState(null)
   const [expanded, setExpanded] = useState({})
-  const [visible, setVisible] = useState(true)
+  const [visible, setVisible] = useState(false)
 
   useEffect(() => {
     fetch('/api/schema')
@@ -19,12 +19,15 @@ export default function SchemaTree() {
   return (
     <div className="schema-section">
       <h3 onClick={() => setVisible(!visible)}>
-        {visible ? '▾' : '▸'} Tables
+        <span className={`schema-toggle-icon ${visible ? 'open' : ''}`}>▶</span>
+        Data Schema
+        {schema && <span style={{ opacity: 0.5, marginLeft: 4 }}>({schema.tables.length})</span>}
       </h3>
       {visible && schema && schema.tables.map(table => (
         <div className="schema-table" key={table.name}>
           <div className="schema-table-name" onClick={() => toggle(table.name)}>
-            {expanded[table.name] ? '▾' : '▸'} {table.name}
+            <span className="schema-table-icon">{expanded[table.name] ? '▾' : '▸'}</span>
+            {table.name}
           </div>
           {expanded[table.name] && (
             <div className="schema-columns">
@@ -39,8 +42,8 @@ export default function SchemaTree() {
         </div>
       ))}
       {visible && !schema && (
-        <p style={{ color: 'var(--muted)', padding: '0.5rem', fontSize: '0.8rem' }}>
-          Loading schema...
+        <p style={{ color: 'var(--text-tertiary)', padding: '8px', fontSize: '12px' }}>
+          Loading...
         </p>
       )}
     </div>

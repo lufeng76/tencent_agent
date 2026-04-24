@@ -5,6 +5,7 @@ import ChatWindow from './components/ChatWindow'
 export default function App() {
   const [conversations, setConversations] = useState([])
   const [activeConvId, setActiveConvId] = useState(null)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
 
   const loadConversations = useCallback(() => {
     return fetch('/api/conversations')
@@ -62,11 +63,15 @@ export default function App() {
         onSelect={setActiveConvId}
         onCreate={handleCreate}
         onRename={handleRename}
+        collapsed={sidebarCollapsed}
+        onToggle={() => setSidebarCollapsed(prev => !prev)}
       />
       <ChatWindow
         convId={activeConvId}
         convTitle={activeConv?.title}
         onTitleUpdate={loadConversations}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => setSidebarCollapsed(prev => !prev)}
       />
     </div>
   )

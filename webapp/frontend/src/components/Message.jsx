@@ -1,5 +1,6 @@
 import React from 'react'
 import ThinkingBlock from './ThinkingBlock'
+import SqlBlock from './SqlBlock'
 import DataTable from './DataTable'
 import ChartBlock from './ChartBlock'
 
@@ -14,29 +15,25 @@ export default function Message({ message, isStreaming }) {
 
   const parts = message.parts || []
   const hasContent = parts.some(p => p.type === 'data' || p.type === 'chart' || p.type === 'final')
+  const thinkingParts = parts.filter(p => p.type === 'thinking')
+  const otherParts = parts.filter(p => p.type !== 'thinking')
 
   return (
     <div className="message agent">
-      <div className="agent-block">
-        {parts.map((part, i) => {
+      <div className="agent-card">
+        {thinkingParts.length > 0 && (
+          <ThinkingBlock
+            items={thinkingParts}
+            isStreaming={isStreaming && !hasContent}
+          />
+        )}
+
+        {otherParts.map((part, i) => {
           switch (part.type) {
-            case 'thinking':
-              return (
-                <ThinkingBlock
-                  key={i}
-                  summary={part.summary}
-                  detail={part.detail}
-                  isStreaming={isStreaming && !hasContent}
-                />
-              )
             case 'data':
               return (
                 <React.Fragment key={i}>
-                  {part.generated_sql && (
-                    <div className="sql-block">
-                      <pre><code>{part.generated_sql}</code></pre>
-                    </div>
-                  )}
+                  {part.generated_sql && <SqlBlock sql={part.generated_sql} />}
                   {part.result && (
                     <DataTable fields={part.result.fields} rows={part.result.rows} />
                   )}
@@ -49,7 +46,8 @@ export default function Message({ message, isStreaming }) {
             case 'error':
               return (
                 <div key={i} className="message-error">
-                  {part.message}
+                  <span className="message-error-icon">⚠</span>
+                  <span>{part.message}</span>
                   {message.onRetry && (
                     <button className="retry-btn" onClick={message.onRetry}>Retry</button>
                   )}
@@ -59,8 +57,15 @@ export default function Message({ message, isStreaming }) {
               return null
           }
         })}
+
         {isStreaming && parts.length === 0 && (
-          <div className="fun-status">{'🤔 '}Waking up the agent...</div>
+          <div className="agent-loading">
+            <div className="agent-loading-dots">
+              <span className="agent-loading-dot" />
+              <span className="agent-loading-dot" />
+              <span className="agent-loading-dot" />
+            </div>
+          </div>
         )}
       </div>
     </div>

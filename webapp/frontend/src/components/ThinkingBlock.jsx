@@ -13,7 +13,7 @@ const FUN_MESSAGES = [
   'Herding data into neat little rows...',
 ]
 
-export default function ThinkingBlock({ summary, detail, isStreaming }) {
+export default function ThinkingBlock({ items, isStreaming }) {
   const [expanded, setExpanded] = useState(false)
   const [funIndex, setFunIndex] = useState(() => Math.floor(Math.random() * FUN_MESSAGES.length))
 
@@ -25,20 +25,28 @@ export default function ThinkingBlock({ summary, detail, isStreaming }) {
     return () => clearInterval(interval)
   }, [isStreaming])
 
+  const lastSummary = items.length > 0 ? items[items.length - 1].summary : ''
+  const allDetail = items.map(it => it.detail || it.summary || '').filter(Boolean).join('\n\n')
+
   return (
-    <div>
+    <div className="thinking-section">
       <div className="thinking-header" onClick={() => setExpanded(!expanded)}>
-        <span className={`thinking-arrow ${expanded ? 'expanded' : ''}`}>▶</span>
-        <span>Thinking...</span>
-        {summary && <span style={{ marginLeft: '0.5rem', fontSize: '0.8rem' }}>{summary}</span>}
+        <span className={`thinking-chevron ${expanded ? 'open' : ''}`}>▶</span>
+        <span className="thinking-label">Thinking</span>
+        {!expanded && lastSummary && (
+          <span className="thinking-summary">— {lastSummary}</span>
+        )}
       </div>
+
       {isStreaming && !expanded && (
-        <div className="fun-status">
-          {'🤔 '}{FUN_MESSAGES[funIndex]}
+        <div className="thinking-status">
+          <span className="thinking-status-dot" />
+          {FUN_MESSAGES[funIndex]}
         </div>
       )}
-      {expanded && detail && (
-        <div className="thinking-detail">{detail}</div>
+
+      {expanded && allDetail && (
+        <div className="thinking-detail">{allDetail}</div>
       )}
     </div>
   )

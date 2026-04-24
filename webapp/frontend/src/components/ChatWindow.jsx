@@ -2,11 +2,20 @@ import React, { useState, useEffect, useRef, useCallback } from 'react'
 import Message from './Message'
 import SampleQuestions from './SampleQuestions'
 
-export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
+const STATUS_MESSAGES = [
+  'Analyzing your question...',
+  'Querying BigQuery...',
+  'Crunching the numbers...',
+  'Building the response...',
+  'Almost there...',
+]
+
+export default function ChatWindow({ convId, convTitle, onTitleUpdate, sidebarCollapsed, onToggleSidebar }) {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const [statusIdx, setStatusIdx] = useState(0)
   const messagesEndRef = useRef(null)
   const abortRef = useRef(null)
 
@@ -15,6 +24,14 @@ export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
   }
 
   useEffect(scrollToBottom, [messages, streaming])
+
+  useEffect(() => {
+    if (!streaming) return
+    const interval = setInterval(() => {
+      setStatusIdx(prev => (prev + 1) % STATUS_MESSAGES.length)
+    }, 3000)
+    return () => clearInterval(interval)
+  }, [streaming])
 
   useEffect(() => {
     if (!convId) { setMessages([]); setLoaded(false); return }
@@ -46,6 +63,7 @@ export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
     setMessages(prev => [...prev, userMsg, agentMsg])
     setInput('')
     setStreaming(true)
+    setStatusIdx(0)
 
     const controller = new AbortController()
     abortRef.current = controller
@@ -128,36 +146,59 @@ export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
 
   return (
     <main className="chat-area">
-      <div className="chat-header">{convTitle || 'New Chat'}</div>
-      <div className="messages-container">
-        {showSamples && <SampleQuestions onSelect={sendMessage} />}
-        {messages.map((msg, i) => (
-          <Message
-            key={i}
-            message={{
-              ...msg,
-              onRetry: msg.role === 'agent' ? () => handleRetry(i) : undefined,
-            }}
-            isStreaming={streaming && i === messages.length - 1 && msg.role === 'agent'}
-          />
-        ))}
-        <div ref={messagesEndRef} />
+      <div className="chat-header">
+        {sidebarCollapsed && (
+          <button className="sidebar-toggle" onClick={onToggleSidebar} style={{ position: 'static' }}>
+            ☰
+          </button>
+        )}
+        <span className="chat-header-title">{convTitle || 'New Chat'}</span>
       </div>
-      <div className="input-bar">
-        <input
-          value={input}
-          onChange={e => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Ask a question..."
-          disabled={streaming || !convId}
-        />
-        <button
-          className="send-btn"
-          onClick={() => sendMessage(input)}
-          disabled={streaming || !input.trim() || !convId}
-        >
-          Send
-        </button>
+
+      <div className="messages-container">
+        <div className="messages-inner">
+          {showSamples && <SampleQuestions onSelect={sendMessage} />}
+          {messages.map((msg, i) => (
+            <Message
+              key={i}
+              message={{
+                ...msg,
+                onRetry: msg.role === 'agent' ? () => handleRetry(i) : undefined,
+              }}
+              isStreaming={streaming && i === messages.length - 1 && msg.role === 'agent'}
+            />
+          ))}
+          <div ref={messagesEndRef} />
+        </div>
+      </div>
+
+      <div className="input-console">
+        <div className="input-console-inner">
+          {streaming && (
+            <div className="agent-status-bar">
+              <span className="agent-status-dot" />
+              {STATUS_MESSAGES[statusIdx]}
+            </div>
+          )}
+          <div className="input-glass">
+            <input
+              className="input-field"
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Ask anything about DL2 data..."
+              disabled={streaming || !convId}
+            />
+            <button
+              className="input-send-btn"
+              onClick={() => sendMessage(input)}
+              disabled={streaming || !input.trim() || !convId}
+              title="Send"
+            >
+              ↑
+            </button>
+          </div>
+        </div>
       </div>
     </main>
   )
