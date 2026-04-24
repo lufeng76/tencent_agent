@@ -20,6 +20,14 @@ export default function App() {
     loadConversations().then(data => {
       if (data.length > 0) {
         setActiveConvId(data[0].id)
+      } else {
+        fetch('/api/conversations', { method: 'POST' })
+          .then(r => r.json())
+          .then(conv => {
+            setActiveConvId(conv.id)
+            loadConversations()
+          })
+          .catch(console.error)
       }
     })
   }, [])
