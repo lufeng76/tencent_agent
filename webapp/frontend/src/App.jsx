@@ -1,31 +1,65 @@
-import React from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
+import Sidebar from './components/Sidebar'
+import ChatWindow from './components/ChatWindow'
 
 export default function App() {
+  const [conversations, setConversations] = useState([])
+  const [activeConvId, setActiveConvId] = useState(null)
+
+  const loadConversations = useCallback(() => {
+    return fetch('/api/conversations')
+      .then(r => r.json())
+      .then(data => {
+        setConversations(data)
+        return data
+      })
+      .catch(err => { console.error(err); return [] })
+  }, [])
+
+  useEffect(() => {
+    loadConversations().then(data => {
+      if (data.length > 0) {
+        setActiveConvId(data[0].id)
+      }
+    })
+  }, [])
+
+  const handleCreate = () => {
+    fetch('/api/conversations', { method: 'POST' })
+      .then(r => r.json())
+      .then(conv => {
+        setActiveConvId(conv.id)
+        loadConversations()
+      })
+      .catch(console.error)
+  }
+
+  const handleRename = (convId, title) => {
+    fetch(`/api/conversations/${convId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    })
+      .then(() => loadConversations())
+      .catch(console.error)
+  }
+
+  const activeConv = conversations.find(c => c.id === activeConvId)
+
   return (
     <div className="app-layout">
-      <aside className="sidebar">
-        <div className="sidebar-header">
-          <h2>DL2 Analytics</h2>
-          <button className="new-chat-btn">+ New Chat</button>
-        </div>
-        <div className="conv-list">
-          <p style={{ color: 'var(--muted)', padding: '1rem', fontSize: '0.85rem' }}>
-            Loading conversations...
-          </p>
-        </div>
-      </aside>
-      <main className="chat-area">
-        <div className="chat-header">New Chat</div>
-        <div className="messages-container">
-          <p style={{ color: 'var(--muted)', textAlign: 'center', marginTop: '2rem' }}>
-            Chat UI coming soon
-          </p>
-        </div>
-        <div className="input-bar">
-          <input placeholder="Ask a question..." disabled />
-          <button className="send-btn" disabled>Send</button>
-        </div>
-      </main>
+      <Sidebar
+        conversations={conversations}
+        activeId={activeConvId}
+        onSelect={setActiveConvId}
+        onCreate={handleCreate}
+        onRename={handleRename}
+      />
+      <ChatWindow
+        convId={activeConvId}
+        convTitle={activeConv?.title}
+        onTitleUpdate={loadConversations}
+      />
     </div>
   )
 }

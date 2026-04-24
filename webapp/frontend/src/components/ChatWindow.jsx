@@ -1,0 +1,157 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react'
+import Message from './Message'
+import SampleQuestions from './SampleQuestions'
+
+export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
+  const [messages, setMessages] = useState([])
+  const [input, setInput] = useState('')
+  const [streaming, setStreaming] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const messagesEndRef = useRef(null)
+  const abortRef = useRef(null)
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  useEffect(scrollToBottom, [messages, streaming])
+
+  useEffect(() => {
+    if (!convId) { setMessages([]); setLoaded(false); return }
+    setLoaded(false)
+    fetch(`/api/conversations/${convId}/messages`)
+      .then(r => r.json())
+      .then(data => {
+        const mapped = data
+          .filter(m => m.role && (m.text || (m.parts && m.parts.length > 0)))
+          .map(m => ({
+            role: m.role,
+            text: m.text || '',
+            parts: m.parts || [],
+          }))
+        setMessages(mapped)
+        setLoaded(true)
+      })
+      .catch(() => setLoaded(true))
+  }, [convId])
+
+  const sendMessage = useCallback(async (text) => {
+    if (!text.trim() || !convId || streaming) return
+    const userMsg = { role: 'user', text: text.trim() }
+    const agentMsg = { role: 'agent', parts: [] }
+
+    setMessages(prev => [...prev, userMsg, agentMsg])
+    setInput('')
+    setStreaming(true)
+
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    try {
+      const resp = await fetch(`/api/conversations/${convId}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text.trim() }),
+        signal: controller.signal,
+      })
+
+      const reader = resp.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop()
+
+        let eventType = null
+        for (const line of lines) {
+          if (line.startsWith('event: ')) {
+            eventType = line.slice(7).trim()
+          } else if (line.startsWith('data: ') && eventType) {
+            try {
+              const data = JSON.parse(line.slice(6))
+              setMessages(prev => {
+                const updated = [...prev]
+                const last = { ...updated[updated.length - 1] }
+                last.parts = [...last.parts, { type: eventType, ...data }]
+                updated[updated.length - 1] = last
+                return updated
+              })
+            } catch {}
+            eventType = null
+          }
+        }
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        setMessages(prev => {
+          const updated = [...prev]
+          const last = { ...updated[updated.length - 1] }
+          last.parts = [...last.parts, { type: 'error', message: 'Connection failed. Try again.' }]
+          updated[updated.length - 1] = last
+          return updated
+        })
+      }
+    }
+
+    setStreaming(false)
+    if (onTitleUpdate) onTitleUpdate()
+  }, [convId, streaming, onTitleUpdate])
+
+  const handleRetry = useCallback((msgIndex) => {
+    const userMsgIndex = msgIndex - 1
+    if (userMsgIndex >= 0 && messages[userMsgIndex]?.role === 'user') {
+      setMessages(prev => prev.slice(0, userMsgIndex))
+      sendMessage(messages[userMsgIndex].text)
+    }
+  }, [messages, sendMessage])
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      sendMessage(input)
+    }
+  }
+
+  const showSamples = loaded && messages.length === 0 && !streaming
+
+  return (
+    <main className="chat-area">
+      <div className="chat-header">{convTitle || 'New Chat'}</div>
+      <div className="messages-container">
+        {showSamples && <SampleQuestions onSelect={sendMessage} />}
+        {messages.map((msg, i) => (
+          <Message
+            key={i}
+            message={{
+              ...msg,
+              onRetry: msg.role === 'agent' ? () => handleRetry(i) : undefined,
+            }}
+            isStreaming={streaming && i === messages.length - 1 && msg.role === 'agent'}
+          />
+        ))}
+        <div ref={messagesEndRef} />
+      </div>
+      <div className="input-bar">
+        <input
+          value={input}
+          onChange={e => setInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Ask a question..."
+          disabled={streaming || !convId}
+        />
+        <button
+          className="send-btn"
+          onClick={() => sendMessage(input)}
+          disabled={streaming || !input.trim() || !convId}
+        >
+          Send
+        </button>
+      </div>
+    </main>
+  )
+}
