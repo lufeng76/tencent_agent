@@ -103,20 +103,29 @@ def list_messages(conv_id):
     client = get_chat_client()
     conv_name = f"{PARENT}/conversations/{conv_id}"
     request = geminidataanalytics.ListMessagesRequest(parent=conv_name)
-    messages = []
-    for msg in client.list_messages(request=request):
-        entry = {
-            "message_id": msg.message_id,
-            "timestamp": msg.timestamp.isoformat() if msg.timestamp else None,
-        }
+
+    raw = []
+    for storage_msg in client.list_messages(request=request):
+        msg = storage_msg.message
         if msg.user_message and msg.user_message.text:
-            entry["role"] = "user"
-            entry["text"] = msg.user_message.text
+            raw.append({"role": "user", "text": msg.user_message.text})
         elif msg.system_message:
-            entry["role"] = "agent"
-            entry["parts"] = _parse_system_message(msg.system_message)
-        messages.append(entry)
-    return messages
+            parts = _parse_system_message(msg.system_message)
+            if parts:
+                raw.append({"role": "agent", "parts": parts})
+
+    raw.reverse()
+
+    grouped = []
+    for entry in raw:
+        if entry["role"] == "user":
+            grouped.append(entry)
+        else:
+            if grouped and grouped[-1].get("role") == "agent":
+                grouped[-1]["parts"].extend(entry["parts"])
+            else:
+                grouped.append(entry)
+    return grouped
 
 
 def _parse_system_message(sm):

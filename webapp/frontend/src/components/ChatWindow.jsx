@@ -20,7 +20,10 @@ export default function ChatWindow({ convId, convTitle, onTitleUpdate }) {
     if (!convId) { setMessages([]); setLoaded(false); return }
     setLoaded(false)
     fetch(`/api/conversations/${convId}/messages`)
-      .then(r => r.json())
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        return r.json()
+      })
       .then(data => {
         const mapped = data
           .filter(m => m.role && (m.text || (m.parts && m.parts.length > 0)))
