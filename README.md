@@ -143,6 +143,17 @@ python3 create_agent.py --config path/to/my_config.yaml
 
 If `agent_id` is already set in the config, the script will prompt for confirmation before creating a new agent. To create a fresh agent, either clear the `agent_id` field or confirm at the prompt.
 
+## Testing the Agent
+
+Once the agent is created, you can test it directly in the BigQuery UI — deploying the web app is not required.
+
+1. Open the [BigQuery console](https://console.cloud.google.com/bigquery)
+2. Navigate to **Conversational Analytics** in the left panel
+3. Select your agent from the list
+4. Ask natural-language questions and review the generated SQL and results
+
+This is the quickest way to verify the agent works correctly before investing in a custom web app or evaluation pipeline.
+
 ## Updating an Existing Agent
 
 To update the system instruction of an existing agent (without recreating it):
