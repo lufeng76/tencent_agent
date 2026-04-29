@@ -54,6 +54,16 @@ def rename_conversation(conv_id: str, body: RenameRequest):
     return ca_client.rename_conversation(conv_id, body.title)
 
 
+@app.delete("/api/conversations/{conv_id}")
+def delete_conversation(conv_id: str):
+    _validate_conv_id(conv_id)
+    try:
+        ca_client.delete_conversation(conv_id)
+        return {"status": "deleted"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/api/conversations/{conv_id}/messages")
 def get_messages(conv_id: str):
     _validate_conv_id(conv_id)

@@ -1,8 +1,10 @@
+import html
 import json
 import os
 
 from google.cloud import geminidataanalytics
 from google.cloud import bigquery
+from google.cloud import storage
 
 PROJECT = "lufeng-demo"
 LOCATION = "global"
@@ -10,12 +12,15 @@ AGENT_ID = "agent_24cb3d6b-4eab-4b1c-9895-1a0b8fb9cd30"
 AGENT_RESOURCE = f"projects/{PROJECT}/locations/{LOCATION}/dataAgents/{AGENT_ID}"
 PARENT = f"projects/{PROJECT}/locations/{LOCATION}"
 
-META_FILE = os.path.join(os.path.dirname(__file__), "conversations_meta.json")
+GCS_BUCKET = "lufeng-demo"
+GCS_META_BLOB = "dl2-chat-app/conversations_meta.json"
 
 _chat_client = None
 _agent_client = None
 _bq_client = None
+_gcs_client = None
 _schema_cache = None
+_meta_cache = None
 
 
 def get_chat_client():
@@ -39,16 +44,33 @@ def get_bq_client():
     return _bq_client
 
 
+def _get_gcs_client():
+    global _gcs_client
+    if _gcs_client is None:
+        _gcs_client = storage.Client(project=PROJECT)
+    return _gcs_client
+
+
 def _load_meta():
-    if os.path.exists(META_FILE):
-        with open(META_FILE) as f:
-            return json.load(f)
-    return {}
+    global _meta_cache
+    if _meta_cache is not None:
+        return _meta_cache
+    try:
+        bucket = _get_gcs_client().bucket(GCS_BUCKET)
+        blob = bucket.blob(GCS_META_BLOB)
+        data = blob.download_as_text()
+        _meta_cache = json.loads(data)
+    except Exception:
+        _meta_cache = {}
+    return _meta_cache
 
 
 def _save_meta(meta):
-    with open(META_FILE, "w") as f:
-        json.dump(meta, f, indent=2)
+    global _meta_cache
+    _meta_cache = meta
+    bucket = _get_gcs_client().bucket(GCS_BUCKET)
+    blob = bucket.blob(GCS_META_BLOB)
+    blob.upload_from_string(json.dumps(meta, indent=2), content_type="application/json")
 
 
 def create_conversation():
@@ -71,14 +93,18 @@ def create_conversation():
 
 
 def list_conversations(page_size=10):
+    global _meta_cache
+    _meta_cache = None
     client = get_chat_client()
     request = geminidataanalytics.ListConversationsRequest(
         parent=PARENT,
-        page_size=page_size,
+        page_size=100,
     )
     meta = _load_meta()
     results = []
     for conv in client.list_conversations(request=request):
+        if AGENT_RESOURCE not in conv.agents:
+            continue
         conv_id = conv.name.split("/")[-1]
         title = meta.get(conv_id, {}).get("title", "New Chat")
         results.append({
@@ -97,6 +123,16 @@ def rename_conversation(conv_id, new_title):
     meta.setdefault(conv_id, {})["title"] = new_title
     _save_meta(meta)
     return {"id": conv_id, "title": new_title}
+
+
+def delete_conversation(conv_id):
+    client = get_chat_client()
+    conv_name = f"{PARENT}/conversations/{conv_id}"
+    request = geminidataanalytics.DeleteConversationRequest(name=conv_name)
+    client.delete_conversation(request=request)
+    meta = _load_meta()
+    meta.pop(conv_id, None)
+    _save_meta(meta)
 
 
 def list_messages(conv_id):
@@ -125,6 +161,29 @@ def list_messages(conv_id):
                 grouped[-1]["parts"].extend(entry["parts"])
             else:
                 grouped.append(entry)
+
+    for entry in grouped:
+        if entry.get("role") != "agent":
+            continue
+        seen_sql = set()
+        merged_followup = None
+        deduped = []
+        for part in entry["parts"]:
+            if part.get("type") == "data" and part.get("generated_sql"):
+                sql = part["generated_sql"]
+                if sql in seen_sql:
+                    continue
+                seen_sql.add(sql)
+            if part.get("type") == "followup":
+                if merged_followup is None:
+                    merged_followup = part
+                    deduped.append(part)
+                else:
+                    merged_followup["questions"].extend(part["questions"])
+                continue
+            deduped.append(part)
+        entry["parts"] = deduped
+
     return grouped
 
 
@@ -139,6 +198,10 @@ def _parse_system_message(sm):
         elif text_type == geminidataanalytics.TextMessage.TextType.FINAL_RESPONSE:
             text_content = "\n".join(str(p) for p in sm.text.parts) if sm.text.parts else ""
             parts.append({"type": "final", "text": text_content})
+        elif text_type == geminidataanalytics.TextMessage.TextType.TEXT_TYPE_UNSPECIFIED:
+            questions = [html.unescape(str(p).strip()) for p in sm.text.parts if str(p).strip()]
+            if questions:
+                parts.append({"type": "followup", "questions": questions})
     if sm.data:
         data_part = {}
         if sm.data.generated_sql:
@@ -194,6 +257,7 @@ def chat_stream(conv_id, message_text):
     )
 
     has_content = False
+    seen_sql = set()
     try:
         stream = client.chat(request=request, timeout=600)
         for response in stream:
@@ -212,11 +276,19 @@ def chat_stream(conv_id, message_text):
                     if text.strip():
                         has_content = True
                         yield _sse("final", {"text": text})
+                elif text_type == geminidataanalytics.TextMessage.TextType.TEXT_TYPE_UNSPECIFIED:
+                    questions = [html.unescape(str(p).strip()) for p in sm.text.parts if str(p).strip()]
+                    if questions:
+                        has_content = True
+                        yield _sse("followup", {"questions": questions})
 
             if sm.data:
                 data_payload = {}
                 if sm.data.generated_sql:
-                    data_payload["generated_sql"] = sm.data.generated_sql
+                    sql = sm.data.generated_sql
+                    if sql not in seen_sql:
+                        data_payload["generated_sql"] = sql
+                        seen_sql.add(sql)
                 if sm.data.result and sm.data.result.data:
                     fields = [f.name for f in sm.data.result.schema.fields]
                     rows = []
@@ -273,13 +345,12 @@ def get_schema():
         table_id = f"{ref.project_id}.{ref.dataset_id}.{ref.table_id}"
         try:
             table = bq.get_table(table_id)
-            columns = [
-                {"name": field.name, "type": field.field_type}
-                for field in table.schema
-            ]
-            tables.append({"name": ref.table_id, "columns": columns})
+            tables.append({
+                "name": ref.table_id,
+                "description": table.description or "",
+            })
         except Exception:
-            tables.append({"name": ref.table_id, "columns": []})
+            tables.append({"name": ref.table_id, "description": ""})
 
     _schema_cache = {"tables": tables}
     return _schema_cache

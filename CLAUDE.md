@@ -4,22 +4,86 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Purpose
 
-Text2SQL agent training data, evaluation pipeline, and BigQuery schema definitions for Dying Light 2 (DL2) game analytics. The project has two main goals:
-1. Translate natural-language analytics questions into BigQuery SQL against 7 tables in the `lufeng-demo.tencent_game` dataset
-2. Evaluate and iteratively improve a Conversational Analytics (CA) agent (`tencent_demo`) by comparing its SQL output against a curated benchmark
+Text2SQL agent training data, evaluation pipeline, chat web app, and BigQuery schema definitions for Dying Light 2 (DL2) game analytics. The project has three main parts:
+1. **CA Agent creation** — `create_agent.py` creates Conversational Analytics agents from a YAML config with data sources, system instruction, and verified queries
+2. **Chat Web App** (`webapp/`) — React + FastAPI app for interactive conversations with the CA agent, deployed on Cloud Run
+3. **Eval Pipeline** (`eval/`) — Evaluate and iteratively improve the agent by comparing SQL output against a curated benchmark of 30 questions
 
 ## Repository Structure
 
-- `source/` — Original reference materials: table schemas (`schema/`), enriched metadata (`schema_enriched_reference.md`), golden queries (`golden_query.md`), and benchmark (`thoth_text2sql_benchmark.md`)
-- `schemas/` — BigQuery `CREATE TABLE` DDL (01-07), target: `lufeng-demo.tencent_game.*`
+- `create_agent.py` + `agent_config.yaml` — Agent creation script and config (see Agent Creation below)
+- `webapp/` — Chat web app: React frontend + FastAPI backend (see Web App below)
+- `eval/` — Evaluation pipeline (see Eval Pipeline below)
 - `business_context.md` — **Agent system instruction** (~23K chars): metrics catalog, dimensions, segmentation rules, join patterns, event calendar, synonym mappings, output conventions. Pushed to the CA agent via `eval/update_agent.py`. Backup at `business_context.md.bak` for rollback.
-- `business_context_compact.md` — Copy of the compacted version for reference
+- `schemas/` — BigQuery `CREATE TABLE` DDL (01-07), target: `lufeng-demo.tencent_game.*`
+- `golden_query_refined.md` — 8 golden queries (question + SQL pairs) loaded as agent `example_queries`
+- `text2sql_benchmark_refined.md` — 30 benchmark entries (question/SQL/result) validated against BigQuery
 - `mock_data/` — CSV files and `load_all.sh` loader (50 users, cross-table consistent)
 - `generate_mock_data.py` — Produces all mock CSV data deterministically (`random.seed(42)`)
-- `refine_benchmark.py` — Parses source benchmark, replaces table names, runs queries, writes `text2sql_benchmark_refined.md`
-- `golden_query_refined.md` — 8 golden queries with table names updated to `lufeng-demo.tencent_game.*`
-- `text2sql_benchmark_refined.md` — 30 benchmark entries (question/SQL/result) validated against BigQuery
-- `eval/` — Evaluation pipeline (see below)
+- `source/` — Original reference materials: table schemas, enriched metadata, golden queries, benchmark
+
+## Agent Creation
+
+`create_agent.py` creates a CA agent from `agent_config.yaml`. The config defines project, display name, BigQuery data sources, instruction file, and verified queries file. The script creates the agent via `DataAgentServiceClient().create_data_agent_sync()` and writes the resulting agent ID back to the config.
+
+```bash
+python3 create_agent.py                          # create agent from agent_config.yaml
+python3 create_agent.py --config my_config.yaml  # custom config
+python3 create_agent.py --dry-run                # preview without creating
+```
+
+Config structure: `project` and `location` are top-level; `datasources` list has `dataset_id` + `table_id` per table (project_id inherited from top-level `project`); `instruction_file` points to the system instruction markdown; `verified_queries_file` points to a markdown file with `## ` sections containing `**Question:**` and `` ```sql `` blocks.
+
+## Web App (`webapp/`)
+
+React + FastAPI chat app for the DL2 CA agent, deployed as a single Cloud Run service (`dl2-chat-app`).
+
+### Commands
+
+```bash
+# Frontend dev (proxies /api to localhost:8080 — start backend first)
+cd webapp/frontend && npm run dev
+
+# Start backend (from repo root)
+python3 -m uvicorn webapp.backend.app:app --host 0.0.0.0 --port 8080
+
+# Production build (frontend outputs to webapp/static/, served by FastAPI)
+cd webapp/frontend && npm run build
+
+# Deploy to Cloud Run
+cd webapp && bash deploy.sh
+```
+
+No test suite or linter is configured.
+
+### Architecture
+
+**Build pipeline:** Vite builds to `webapp/static/`, which FastAPI serves via `StaticFiles`. Docker multi-stage: `node:22-slim` (build) → `python:3.13-slim` (serve).
+
+**Data flow:** User message → `POST /api/conversations/{id}/chat` → backend streams SSE via `ReadableStream` reader (not `EventSource`, because POST). SSE event types: `thinking`, `data`, `chart`, `final`, `followup`, `error`, `done`.
+
+**Backend (`webapp/backend/`):**
+- `app.py` — FastAPI routes (8 endpoints: health, conversations CRUD, messages, chat SSE, schema)
+- `ca_client.py` — All CA SDK, BigQuery, and GCS interactions. Conversation titles stored in GCS (`gs://lufeng-demo/dl2-chat-app/conversations_meta.json`), not in the CA API. Agent ID is hardcoded here.
+
+**Frontend (`webapp/frontend/src/`):**
+- `App.jsx` — Layout shell, conversation CRUD, theme state
+- `ChatWindow.jsx` — SSE streaming, message state, input bar (most complex component). Uses `streamingRef` to prevent message-loading useEffect from overwriting state during active SSE.
+- `Message.jsx` — Routes message parts to sub-components by `type` field. Uses `react-markdown` with `remark-gfm` for final text rendering.
+- `i18n.jsx` — React Context i18n (EN/中文). `useI18n()` hook returns `{ lang, setLang, t }`. Language persisted to `localStorage` key `dl2-lang`.
+- Single `App.css` with CSS custom properties. Dark theme is `:root` default; light theme via `[data-theme="light"]`.
+
+### API Endpoints
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/conversations` | List conversations (filtered by agent) |
+| POST | `/api/conversations` | Create conversation |
+| PATCH | `/api/conversations/{id}` | Rename (GCS metadata only) |
+| DELETE | `/api/conversations/{id}` | Delete via CA SDK + GCS metadata |
+| GET | `/api/conversations/{id}/messages` | Load message history |
+| POST | `/api/conversations/{id}/chat` | SSE streaming chat |
+| GET | `/api/schema` | Agent's BigQuery table schemas |
 
 ## Eval Pipeline (`eval/`)
 
@@ -90,11 +154,16 @@ bash eval/deploy.sh
 
 ## CA Agent Configuration
 
-- **Agent name:** `tencent_demo`
-- **Agent ID:** `agent_24cb3d6b-4eab-4b1c-9895-1a0b8fb9cd30`
 - **Project:** `lufeng-demo`, Location: `global`
 - **SDK:** `google-cloud-geminidataanalytics` (pip package)
-- **API pattern:** Stateless chat via `DataChatServiceClient().chat()` — streaming response with `text` (THOUGHT/FINAL_RESPONSE), `data` (generated_sql, result), `chart` chunks
+- **API pattern:** Streaming chat via `DataChatServiceClient().chat()` — response chunks with `text` (THOUGHT/FINAL_RESPONSE/TEXT_TYPE_UNSPECIFIED), `data` (generated_sql, result), `chart`
+
+Two agents exist:
+
+| Agent | ID | Used by |
+|---|---|---|
+| `tencent_demo` | `agent_24cb3d6b-4eab-4b1c-9895-1a0b8fb9cd30` | `webapp/backend/ca_client.py`, `eval/run_eval.py`, `eval/update_agent.py` (hardcoded) |
+| `dlc_demo` | `gda-c6dc5a37-4992-4a47-b497-3929ba4da741` | `agent_config.yaml` (created by `create_agent.py`) |
 
 ## Tables (all in `lufeng-demo.tencent_game`)
 

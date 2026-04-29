@@ -1,0 +1,39 @@
+# Conversational Analytics Agent Configuration
+# Used by create_agent.py to create and configure a CA agent.
+
+project: lufeng-demo
+location: global
+
+# Agent metadata
+display_name: dlc_demo
+description: >-
+  Text2SQL analytics agent for Dying Light 2 game data.
+  Covers player activity, retention, monetization, quest progression,
+  and cross-platform analysis across 7 BigQuery tables.
+
+# Agent ID — auto-populated after creation
+agent_id: gda-c6dc5a37-4992-4a47-b497-3929ba4da741
+
+# System instruction file (business context / prompt)
+instruction_file: business_context.md
+
+# BigQuery data sources (project_id inherited from top-level 'project')
+datasources:
+  - dataset_id: tencent_game
+    table_id: dl2_ps_plus_players
+  - dataset_id: tencent_game
+    table_id: quests
+  - dataset_id: tencent_game
+    table_id: session_created
+  - dataset_id: tencent_game
+    table_id: ods_dl2_igc_d
+  - dataset_id: tencent_game
+    table_id: dim_quest_objective_info
+  - dataset_id: tencent_game
+    table_id: dwd_dl2_player_active_d
+  - dataset_id: tencent_game
+    table_id: dwm_dl2_full_register_and_active_d_nologinchannel
+
+# Verified queries file (golden queries in markdown format)
+# Each ## section should have a **Question:** line and a ```sql block.
+verified_queries_file: golden_query_refined.md

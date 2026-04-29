@@ -6,6 +6,12 @@ export default function App() {
   const [conversations, setConversations] = useState([])
   const [activeConvId, setActiveConvId] = useState(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [theme, setTheme] = useState(() => localStorage.getItem('dl2-theme') || 'dark')
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    localStorage.setItem('dl2-theme', theme)
+  }, [theme])
 
   const loadConversations = useCallback(() => {
     return fetch('/api/conversations')
@@ -53,6 +59,29 @@ export default function App() {
       .catch(console.error)
   }
 
+  const handleDelete = (convId) => {
+    const remaining = conversations.filter(c => c.id !== convId)
+    setConversations(remaining)
+    if (convId === activeConvId) {
+      if (remaining.length > 0) {
+        setActiveConvId(remaining[0].id)
+      } else {
+        setActiveConvId(null)
+      }
+    }
+    fetch(`/api/conversations/${convId}`, { method: 'DELETE' })
+      .then(r => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`)
+        loadConversations().then(data => {
+          if (data.length === 0) handleCreate()
+        })
+      })
+      .catch(err => {
+        console.error(err)
+        loadConversations()
+      })
+  }
+
   const activeConv = conversations.find(c => c.id === activeConvId)
 
   return (
@@ -63,13 +92,20 @@ export default function App() {
         onSelect={setActiveConvId}
         onCreate={handleCreate}
         onRename={handleRename}
+        onDelete={handleDelete}
         collapsed={sidebarCollapsed}
         onToggle={() => setSidebarCollapsed(prev => !prev)}
+        theme={theme}
+        onThemeChange={setTheme}
       />
       <ChatWindow
         convId={activeConvId}
         convTitle={activeConv?.title}
         onTitleUpdate={loadConversations}
+        onAutoTitle={(convId, title) => {
+          setConversations(prev => prev.map(c => c.id === convId ? { ...c, title } : c))
+          handleRename(convId, title)
+        }}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed(prev => !prev)}
       />
